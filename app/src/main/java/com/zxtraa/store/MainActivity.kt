@@ -2,12 +2,16 @@ package com.zxtraa.store
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Message
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -40,6 +44,8 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        recordCrashes()
+        showLastCrash()
         web = WebView(this)
         setContentView(web)
 
@@ -130,7 +136,14 @@ class MainActivity : Activity() {
         val app = Uri.parse(BuildConfig.APP_URL)
         val origin = "${app.scheme}://${app.authority}"
         WebViewCompat.addWebMessageListener(web, "ZxtraaApp", setOf(origin)) { _, message, _, isMainFrame, reply ->
-            if (isMainFrame && message.data == "google-sign-in") signInWithGoogle(reply)
+            if (isMainFrame && message.data == "google-sign-in") {
+                try {
+                    signInWithGoogle(reply)
+                } catch (e: Throwable) {
+                    Log.e("Zxtraa", "Login Google", e)
+                    reply.postMessage(JSONObject().put("error", "Login Google error: $e").toString())
+                }
+            }
         }
     }
 
@@ -155,13 +168,18 @@ class MainActivity : Activity() {
             mainExecutor(),
             object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
                 override fun onResult(result: GetCredentialResponse) {
-                    val credential = result.credential
-                    if (credential is CustomCredential &&
-                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-                    ) {
-                        send("idToken", GoogleIdTokenCredential.createFrom(credential.data).idToken)
-                    } else {
-                        send("error", "Akun Google tidak dikenali.")
+                    try {
+                        val credential = result.credential
+                        if (credential is CustomCredential &&
+                            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                        ) {
+                            send("idToken", GoogleIdTokenCredential.createFrom(credential.data).idToken)
+                        } else {
+                            send("error", "Akun Google tidak dikenali.")
+                        }
+                    } catch (e: Throwable) {
+                        Log.e("Zxtraa", "Hasil login Google", e)
+                        send("error", "Login Google error: $e")
                     }
                 }
 
@@ -177,6 +195,37 @@ class MainActivity : Activity() {
     }
 
     private fun mainExecutor() = Executor { command -> runOnUiThread(command) }
+
+    /** Simpan penyebab crash supaya bisa dibaca saat aplikasi dibuka lagi. */
+    private fun recordCrashes() {
+        val prefs = applicationContext.getSharedPreferences("crash", MODE_PRIVATE)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        if (previous is CrashRecorder) return
+        Thread.setDefaultUncaughtExceptionHandler(CrashRecorder { thread, error ->
+            prefs.edit().putString("trace", Log.getStackTraceString(error).take(4000)).commit()
+            previous?.uncaughtException(thread, error)
+        })
+    }
+
+    private fun showLastCrash() {
+        val prefs = getSharedPreferences("crash", MODE_PRIVATE)
+        val trace = prefs.getString("trace", null) ?: return
+        prefs.edit().remove("trace").apply()
+        AlertDialog.Builder(this)
+            .setTitle("Aplikasi sempat crash")
+            .setMessage(trace)
+            .setPositiveButton("Salin") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("crash", trace))
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private class CrashRecorder(private val handle: (Thread, Throwable) -> Unit) :
+        Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(t: Thread, e: Throwable) = handle(t, e)
+    }
 
     /** WhatsApp, gambar QRIS, dan link luar dibuka di aplikasi lain. */
     private fun openExternal(url: Uri) {
