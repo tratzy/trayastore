@@ -30,6 +30,8 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/app.jks"
+            echo "SHA-1 untuk didaftarkan di Firebase:"
+            keytool -list -v -keystore "$RUNNER_TEMP/app.jks" -alias app -storepass "$KEYSTORE_PASSWORD" | grep "SHA1:"
             KEYSTORE_PATH="$RUNNER_TEMP/app.jks" gradle assembleRelease
           else
             gradle assembleDebug

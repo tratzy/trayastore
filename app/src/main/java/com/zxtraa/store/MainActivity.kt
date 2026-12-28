@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
@@ -15,6 +16,20 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import org.json.JSONObject
+import java.util.concurrent.Executor
 
 class MainActivity : Activity() {
 
@@ -35,6 +50,8 @@ class MainActivity : Activity() {
             allowFileAccess = false
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+
+        setUpGoogleLogin()
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -84,7 +101,7 @@ class MainActivity : Activity() {
                             // Google menolak login di dalam WebView.
                             url.path?.startsWith("/__/auth/") == true -> Toast.makeText(
                                 this@MainActivity,
-                                "Login Google belum didukung di aplikasi. Pakai email dan password.",
+                                "Login Google gagal dimuat. Perbarui Android System WebView, atau pakai email.",
                                 Toast.LENGTH_LONG,
                             ).show()
                             url.host == appHost -> web.loadUrl(url.toString())
@@ -106,6 +123,60 @@ class MainActivity : Activity() {
             web.loadUrl(BuildConfig.APP_URL)
         }
     }
+
+    /** Web meminta login lewat window.ZxtraaApp; hanya domain toko yang bisa memakainya. */
+    private fun setUpGoogleLogin() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val app = Uri.parse(BuildConfig.APP_URL)
+        val origin = "${app.scheme}://${app.authority}"
+        WebViewCompat.addWebMessageListener(web, "ZxtraaApp", setOf(origin)) { _, message, _, isMainFrame, reply ->
+            if (isMainFrame && message.data == "google-sign-in") signInWithGoogle(reply)
+        }
+    }
+
+    private fun signInWithGoogle(reply: JavaScriptReplyProxy) {
+        fun send(key: String, value: String, code: String? = null) {
+            reply.postMessage(JSONObject().put(key, value).putOpt("code", code).toString())
+        }
+
+        if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) {
+            send("error", "googleWebClientId belum diisi di gradle.properties.")
+            return
+        }
+
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build())
+            .build()
+
+        CredentialManager.create(this).getCredentialAsync(
+            this,
+            request,
+            CancellationSignal(),
+            mainExecutor(),
+            object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+                override fun onResult(result: GetCredentialResponse) {
+                    val credential = result.credential
+                    if (credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    ) {
+                        send("idToken", GoogleIdTokenCredential.createFrom(credential.data).idToken)
+                    } else {
+                        send("error", "Akun Google tidak dikenali.")
+                    }
+                }
+
+                override fun onError(e: GetCredentialException) {
+                    if (e is GetCredentialCancellationException) {
+                        send("error", "Login Google dibatalkan.", "auth/popup-closed-by-user")
+                    } else {
+                        send("error", "Login Google gagal: ${e.message}")
+                    }
+                }
+            },
+        )
+    }
+
+    private fun mainExecutor() = Executor { command -> runOnUiThread(command) }
 
     /** WhatsApp, gambar QRIS, dan link luar dibuka di aplikasi lain. */
     private fun openExternal(url: Uri) {
