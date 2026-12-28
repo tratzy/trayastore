@@ -1,0 +1,47 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val keystorePath: String? = System.getenv("KEYSTORE_PATH")
+
+android {
+    namespace = "com.zxtraa.store"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.zxtraa.store"
+        minSdk = 24
+        targetSdk = 35
+        // Naik otomatis di GitHub Actions supaya APK baru bisa menimpa yang lama.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionName = "1.0.$versionCode"
+        buildConfigField("String", "APP_URL", "\"${project.property("appUrl")}\"")
+    }
+
+    buildFeatures { buildConfig = true }
+
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "app"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
