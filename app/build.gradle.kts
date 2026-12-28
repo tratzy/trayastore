@@ -52,4 +52,6 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.webkit:webkit:1.12.1")
+    // Dibutuhkan layar login Google dari play-services; tidak ikut terpasang otomatis.
+    implementation("androidx.fragment:fragment:1.8.5")
 }
